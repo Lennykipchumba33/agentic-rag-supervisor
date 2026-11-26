@@ -1,0 +1,113 @@
+# Agentic RAG with a Supervisor
+
+[![CI](https://github.com/Lennykipchumba33/agentic-rag-langgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/Lennykipchumba33/agentic-rag-langgraph/actions/workflows/ci.yml)
+
+A multi-agent retrieval pipeline where a supervisor decides what happens next: fetch more evidence, do the arithmetic, write the answer, or stop. Every run is traceable — you can see which node ran, why it ran, and what evidence it used.
+
+No third-party dependencies. The graph shapes mirror LangGraph's `StateGraph`, so each node drops into one, but the control flow is plain Python and therefore testable without mocking a framework.
+
+## Why it is built this way
+
+Most multi-agent demos show agents talking to each other and call the transcript the result. That is not measurable. The questions worth answering about a system like this are:
+
+- Does the supervisor ever loop?
+- Can an agent run without evidence?
+- When retrieval fails, does the system compute anyway?
+- Is there a budget, and is it enforced?
+
+Each of those is a test in this repository rather than a claim in a README.
+
+## Architecture
+
+```text
+                    +-------------+
+   question ------> |  Supervisor | <------ state (passages, notes, draft, visited)
+                    +------+------+
+                           |
+        +------------------+------------------+
+        |                  |                  |
+   RetrievalAgent    CalculationAgent    AnswerAgent
+   lexical, top-k    rates and totals    generator is injected
+        |                  |                  |
+        +------------------+------------------+
+                           |
+                    answer with evidence
+```
+
+The supervisor is the only place routing lives. Agents never decide where to go next, which is what makes the routing testable in isolation.
+
+**Routing rules**
+
+| Condition | Route |
+|---|---|
+| No evidence yet, retrieval budget remains | `retrieve` |
+| Evidence, question involves money or quantity, maths not done | `calculate` |
+| Evidence and no draft yet | `answer` |
+| Already answered, or budget exhausted | `give_up` |
+
+## What the trace looks like
+
+`python demo.py` prints, for every question, the route taken and the evidence behind it:
+
+```text
+Q: how much does standard delivery cost per day
+route: retrieve -> calculate -> answer
+steps: 6
+evidence:
+   - delivery-rates: Standard delivery costs 300 KES per day per rider...
+calculation:
+   - rate 300 per day
+   - rate 550 per day
+   - quantity 40
+   - projected 12000.00 over 365 days
+```
+
+And for a question the corpus cannot answer:
+
+```text
+Q: who is the chief executive officer
+route: retrieve -> give_up
+evidence: none retrieved
+answer: [none produced]
+```
+
+## Quick start
+
+```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m pytest -q                # 25 tests
+python demo.py
+```
+
+## The nodes
+
+**`RetrievalAgent`** scores documents by term overlap after plural normalisation and stopword removal, and returns the top k. Lexical rather than embedding-based so the ranking is inspectable, and it records a note when nothing matches instead of returning a plausible-looking empty result.
+
+**`CalculationAgent`** resolves the arithmetic the question implies against the retrieved text. It is deliberately narrow: it recognises a currency-anchored rate and a quantity, projects a total, and says `calculation skipped` when it finds neither. It refuses to infer a number that is not in the evidence.
+
+**`AnswerAgent`** composes the answer from passages plus computed notes. The generator is injected, so the routing and evidence path can be tested without a network call and the same agent runs against any model.
+
+## Test coverage
+
+25 tests, run in CI on Python 3.10, 3.11 and 3.12 with ruff:
+
+- `test_agents.py` retrieval ranking, plural normalisation, empty results, top-k, rate extraction, total projection, refusal to compute
+- `test_graph.py` every supervisor route, retrieval budget, step budget, termination, missing-node error
+- `test_pipeline.py` end-to-end routing, calculation never running without evidence, questions reaching a terminal route
+
+The budget tests are the important ones: `test_retrieval_budget_is_enforced` and `test_step_budget_forces_give_up` assert the loop stops, which is the failure mode that makes multi-agent systems expensive in production.
+
+## Limitations
+
+- **No LangGraph dependency.** The shapes are compatible and the nodes are drop-in, but this repository does not import the framework. Keeping it dependency-free is what makes the routing assertions direct rather than mocked.
+- **The generator is a stub.** `default_generator` truncates the evidence so the demo is deterministic. Everything being measured is routing and evidence handling.
+- **Retrieval is lexical.** No embeddings, no reranking, no query rewriting. It will miss paraphrases that share no vocabulary.
+- **The calculator is narrow.** It handles one currency-anchored rate pattern and one quantity pattern. It is a demonstration of guarded computation, not a general arithmetic engine.
+- **Corpus is small and synthetic** — a delivery-costing example written to exercise the routes.
+- **Single process, in memory.** No persistence, no concurrency, no checkpointing between steps.
+
+## Licence
+
+MIT.
