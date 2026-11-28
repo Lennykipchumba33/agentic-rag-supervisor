@@ -85,7 +85,13 @@ def build_langgraph(
     def node_for(name: str) -> Callable[[GraphState], GraphState]:
         def node(data: GraphState) -> GraphState:
             state = nodes[name](to_state(data))
-            state.record(name)
+            # `run_graph` records the terminal route as a visited node; record it
+            # here too, or the two traces differ by one entry on unanswerable
+            # questions and nothing else.
+            if name == Route.GIVE_UP.value:
+                state.record(Route.GIVE_UP.value)
+            else:
+                state.record(name)
             # Ask the same supervisor for the route this node leaves by, so the
             # final state carries the route it terminated on - exactly as
             # run_graph() records it. Without this the terminal state would still
