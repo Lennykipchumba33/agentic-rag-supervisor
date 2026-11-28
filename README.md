@@ -118,7 +118,7 @@ OK   Q: what is the returns policy
 
 It exits non-zero on any disagreement, so it is a check rather than a claim, and CI runs it on every push.
 
-The first run of this check **failed**, which is the most useful thing in the repository. LangGraph treated `retrieve` as both the entry point and the give-up destination, so the run terminated with the route from the *previous* node still in state: `route=retrieve` where the plain runner reported `give_up`. Routing and traces matched; the reported terminal route did not. That fix exposed a second, smaller one: the give-up node was not recorded in the trace, so unanswerable questions differed by one entry. Both runners now report the route they ended on and the same trace, for every question. A parity claim that had only ever been asserted would have shipped with that bug.
+The first run of this check **failed**, which is the most useful thing in the repository. LangGraph treated `retrieve` as both the entry point and the give-up destination, so the run terminated with the route from the *previous* node still in state: `route=retrieve` where the plain runner reported `give_up`. Routing and traces matched; the reported terminal route did not. That fix exposed a second one: LangGraph stops as soon as an edge resolves to `END`, so the give-up node's own update never landed and unanswerable questions differed by one trace entry. The terminal entry is now applied after the graph finishes, where it is guaranteed to land. Both runners report the same route and the same trace on all five questions, and the parity job is green. A parity claim that had only ever been asserted would have shipped with that bug.
 
 ## Limitations
 
