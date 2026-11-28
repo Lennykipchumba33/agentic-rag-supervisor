@@ -86,6 +86,14 @@ def build_langgraph(
         def node(data: GraphState) -> GraphState:
             state = nodes[name](to_state(data))
             state.record(name)
+            # Ask the same supervisor for the route this node leaves by, so the
+            # final state carries the route it terminated on - exactly as
+            # run_graph() records it. Without this the terminal state would still
+            # hold the route the supervisor chose *before* the last node ran.
+            # Answer nodes are terminal in the plain runner, so they keep the route
+            # they were entered by; every other node records where it hands off to.
+            if name != Route.ANSWER.value:
+                state.route = supervisor(state)
             return to_graph_state(state)
 
         node.__name__ = name
