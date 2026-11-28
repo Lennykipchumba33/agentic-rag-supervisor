@@ -85,13 +85,7 @@ def build_langgraph(
     def node_for(name: str) -> Callable[[GraphState], GraphState]:
         def node(data: GraphState) -> GraphState:
             state = nodes[name](to_state(data))
-            # `run_graph` records the terminal route as a visited node; record it
-            # here too, or the two traces differ by one entry on unanswerable
-            # questions and nothing else.
-            if name == Route.GIVE_UP.value:
-                state.record(Route.GIVE_UP.value)
-            else:
-                state.record(name)
+            state.record(name)
             # Ask the same supervisor for the route this node leaves by, so the
             # final state carries the route it terminated on - exactly as
             # run_graph() records it. Without this the terminal state would still
@@ -127,4 +121,13 @@ def run(
 ) -> State:
     """Ask one question through the compiled graph and return the final State."""
     app = build_langgraph(documents, generate, budget)
-    return to_state(app.invoke({"question": question}))
+    final = to_state(app.invoke({"question": question}))
+    # LangGraph stops as soon as an edge resolves to END, so the give-up node's
+    # own update may never be applied. Apply it here instead of relying on it:
+    # the trace then ends the way run_graph()'s does, with the terminal route
+    # recorded, and the two runners are comparable entry for entry.
+    if final.route == Route.GIVE_UP.value and (
+        not final.visited or final.visited[-1] != Route.GIVE_UP.value
+    ):
+        final.record(Route.GIVE_UP.value)
+    return final
