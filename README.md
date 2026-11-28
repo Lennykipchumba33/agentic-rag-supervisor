@@ -116,11 +116,13 @@ OK   Q: what is the returns policy
      langgraph : route=answer trace=RetrievalAgent -> AnswerAgent
 ```
 
-It exits non-zero on any disagreement, so it is a check rather than a claim. One caveat stated plainly: it was written against LangGraph's documented `StateGraph` API but could not be executed in the environment this repository was assembled in (the package install failed), so CI runs it as a non-blocking job. Treat the parity script as the review artefact, and the plain-Python runner as the tested one.
+It exits non-zero on any disagreement, so it is a check rather than a claim, and CI runs it on every push.
+
+The first run of this check **failed**, which is the most useful thing in the repository. LangGraph treated `retrieve` as both the entry point and the give-up destination, so the run terminated with the route from the *previous* node still in state: `route=retrieve` where the plain runner reported `give_up`. Routing and traces matched; the reported terminal route did not. The fix records the route each node hands off to, so both runners report the route they actually ended on. A parity claim that had only ever been asserted would have shipped with that bug.
 
 ## Limitations
 
-- **LangGraph is optional, not required.** The core repository imports nothing outside the standard library, which is what makes the routing assertions direct rather than mocked. `langgraph_runner.py` compiles the *same* supervisor and agents into a real `StateGraph` — a conditional edge calls the unmodified `Supervisor` — and `demo_langgraph.py` diffs the two runners question by question. If the framework version needed its own routing logic, the dependency-free tests would be testing code that production never runs; this is the check that it does not.
+- **LangGraph is optional, not required.** The core repository imports nothing outside the standard library, which is what makes the routing assertions direct rather than mocked. `langgraph_runner.py` compiles the *same* supervisor and agents into a real `StateGraph` - a conditional edge calls the unmodified `Supervisor` - and `demo_langgraph.py` diffs the two runners question by question. If the framework version needed its own routing logic, the dependency-free tests would be testing code that production never runs; this is the check that it does not.
 - **The generator is a stub.** `default_generator` truncates the evidence so the demo is deterministic. Everything being measured is routing and evidence handling.
 - **Retrieval is lexical.** No embeddings, no reranking, no query rewriting. It will miss paraphrases that share no vocabulary.
 - **The calculator is narrow.** It handles one currency-anchored rate pattern and one quantity pattern. It is a demonstration of guarded computation, not a general arithmetic engine.
