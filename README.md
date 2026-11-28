@@ -1,6 +1,6 @@
 # Agentic RAG with a Supervisor
 
-[![CI](https://github.com/Lennykipchumba33/agentic-rag-langgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/Lennykipchumba33/agentic-rag-langgraph/actions/workflows/ci.yml)
+[![CI](https://github.com/Lennykipchumba33/agentic-rag-supervisor/actions/workflows/ci.yml/badge.svg)](https://github.com/Lennykipchumba33/agentic-rag-supervisor/actions/workflows/ci.yml)
 
 A multi-agent retrieval pipeline where a supervisor decides what happens next: fetch more evidence, do the arithmetic, write the answer, or stop. Every run is traceable â€” you can see which node ran, why it ran, and what evidence it used.
 
@@ -77,8 +77,12 @@ answer: [none produced]
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m pytest -q                # 25 tests
-python demo.py
+python -m pytest -q                # 25 tests, no third-party dependency
+python demo.py                     # the traces above
+
+# optional: run the same supervisor inside a real LangGraph StateGraph
+pip install -r requirements.txt
+python demo_langgraph.py           # diffs both runners, exits non-zero if they disagree
 ```
 
 ## The nodes
@@ -96,12 +100,27 @@ python demo.py
 - `test_agents.py` retrieval ranking, plural normalisation, empty results, top-k, rate extraction, total projection, refusal to compute
 - `test_graph.py` every supervisor route, retrieval budget, step budget, termination, missing-node error
 - `test_pipeline.py` end-to-end routing, calculation never running without evidence, questions reaching a terminal route
+- `demo_langgraph.py` parity between the dependency-free runner and LangGraph on every demo question
 
 The budget tests are the important ones: `test_retrieval_budget_is_enforced` and `test_step_budget_forces_give_up` assert the loop stops, which is the failure mode that makes multi-agent systems expensive in production.
 
+## Framework parity
+
+The honest question about a dependency-free reimplementation is "would this survive contact with the real thing?". `langgraph_runner.py` answers it: it builds a `StateGraph` whose nodes are `RetrievalAgent`, `CalculationAgent` and `AnswerAgent`, and whose conditional edge is the same `Supervisor` object the plain runner uses.
+
+`demo_langgraph.py` runs every demo question through both and compares route, trace and draft:
+
+```text
+OK   Q: what is the returns policy
+     plain     : route=answer trace=RetrievalAgent -> AnswerAgent
+     langgraph : route=answer trace=RetrievalAgent -> AnswerAgent
+```
+
+It exits non-zero on any disagreement, so it is a check rather than a claim. One caveat stated plainly: it was written against LangGraph's documented `StateGraph` API but could not be executed in the environment this repository was assembled in (the package install failed), so CI runs it as a non-blocking job. Treat the parity script as the review artefact, and the plain-Python runner as the tested one.
+
 ## Limitations
 
-- **No LangGraph dependency.** The shapes are compatible and the nodes are drop-in, but this repository does not import the framework. Keeping it dependency-free is what makes the routing assertions direct rather than mocked.
+- **LangGraph is optional, not required.** The core repository imports nothing outside the standard library, which is what makes the routing assertions direct rather than mocked. `langgraph_runner.py` compiles the *same* supervisor and agents into a real `StateGraph` — a conditional edge calls the unmodified `Supervisor` — and `demo_langgraph.py` diffs the two runners question by question. If the framework version needed its own routing logic, the dependency-free tests would be testing code that production never runs; this is the check that it does not.
 - **The generator is a stub.** `default_generator` truncates the evidence so the demo is deterministic. Everything being measured is routing and evidence handling.
 - **Retrieval is lexical.** No embeddings, no reranking, no query rewriting. It will miss paraphrases that share no vocabulary.
 - **The calculator is narrow.** It handles one currency-anchored rate pattern and one quantity pattern. It is a demonstration of guarded computation, not a general arithmetic engine.

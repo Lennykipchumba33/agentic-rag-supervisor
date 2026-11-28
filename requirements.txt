@@ -1,1 +1,4 @@
+# The supervisor, the agents and every test need nothing but the standard library.
+# LangGraph is only used by langgraph_runner.py / demo_langgraph.py.
 pytest==8.3.3
+langgraph>=0.2,<0.4
