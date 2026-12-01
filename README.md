@@ -80,9 +80,10 @@ pip install -r requirements.txt
 python -m pytest -q                # 25 tests, no third-party dependency
 python demo.py                     # the traces above
 
-# optional: run the same supervisor inside a real LangGraph StateGraph
-pip install -r requirements.txt
+# the same supervisor inside a real LangGraph StateGraph
+pip install -r requirements.txt    # adds langgraph
 python demo_langgraph.py           # diffs both runners, exits non-zero if they disagree
+python -m pytest -q test_langgraph_parity.py   # 9 more assertions, same comparison
 ```
 
 ## The nodes
@@ -95,12 +96,14 @@ python demo_langgraph.py           # diffs both runners, exits non-zero if they 
 
 ## Test coverage
 
-25 tests, run in CI on Python 3.10, 3.11 and 3.12 with ruff:
+25 tests with no third-party dependency, plus 9 parity tests when `langgraph` is
+installed, run in CI on Python 3.10, 3.11 and 3.12 with ruff:
 
 - `test_agents.py` retrieval ranking, plural normalisation, empty results, top-k, rate extraction, total projection, refusal to compute
 - `test_graph.py` every supervisor route, retrieval budget, step budget, termination, missing-node error
 - `test_pipeline.py` end-to-end routing, calculation never running without evidence, questions reaching a terminal route
-- `demo_langgraph.py` parity between the dependency-free runner and LangGraph on every demo question
+- `test_langgraph_parity.py` route, trace and draft identical between the two runners on
+  every demo question, the give-up path identical, and an exhausted budget still giving up
 
 The budget tests are the important ones: `test_retrieval_budget_is_enforced` and `test_step_budget_forces_give_up` assert the loop stops, which is the failure mode that makes multi-agent systems expensive in production.
 
@@ -116,13 +119,19 @@ OK   Q: what is the returns policy
      langgraph : route=answer trace=RetrievalAgent -> AnswerAgent
 ```
 
-It exits non-zero on any disagreement, so it is a check rather than a claim, and CI runs it on every push.
+It exits non-zero on any disagreement, so it is a check rather than a claim. CI runs it in a **blocking** job: it was `continue-on-error` while LangGraph could not be installed in the environment this repository was written in, and it is no longer. It has been run against LangGraph **0.3.34** on Python 3.13 and prints:
+
+```text
+5/5 questions agree between runners
+```
+
+`test_langgraph_parity.py` makes the same comparison as assertions (route, trace and draft per question, the give-up path, and an exhausted budget), so a regression fails `pytest` rather than waiting for someone to read a printed diff.
 
 The first run of this check **failed**, which is the most useful thing in the repository. LangGraph treated `retrieve` as both the entry point and the give-up destination, so the run terminated with the route from the *previous* node still in state: `route=retrieve` where the plain runner reported `give_up`. Routing and traces matched; the reported terminal route did not. That fix exposed a second one: LangGraph stops as soon as an edge resolves to `END`, so the give-up node's own update never landed and unanswerable questions differed by one trace entry. The terminal entry is now applied after the graph finishes, where it is guaranteed to land. Both runners report the same route and the same trace on all five questions, and the parity job is green. A parity claim that had only ever been asserted would have shipped with that bug.
 
 ## Limitations
 
-- **LangGraph is optional, not required.** The core repository imports nothing outside the standard library, which is what makes the routing assertions direct rather than mocked. `langgraph_runner.py` compiles the *same* supervisor and agents into a real `StateGraph` - a conditional edge calls the unmodified `Supervisor` - and `demo_langgraph.py` diffs the two runners question by question. If the framework version needed its own routing logic, the dependency-free tests would be testing code that production never runs; this is the check that it does not.
+- **LangGraph is optional, not required.** The core repository imports nothing outside the standard library, which is what makes the routing assertions direct rather than mocked. The parity tests skip cleanly when it is absent, and `pip install -r requirements.txt` is the only step needed to run them. `langgraph_runner.py` compiles the *same* supervisor and agents into a real `StateGraph` - a conditional edge calls the unmodified `Supervisor` - and `demo_langgraph.py` diffs the two runners question by question. If the framework version needed its own routing logic, the dependency-free tests would be testing code that production never runs; this is the check that it does not.
 - **The generator is a stub.** `default_generator` truncates the evidence so the demo is deterministic. Everything being measured is routing and evidence handling.
 - **Retrieval is lexical.** No embeddings, no reranking, no query rewriting. It will miss paraphrases that share no vocabulary.
 - **The calculator is narrow.** It handles one currency-anchored rate pattern and one quantity pattern. It is a demonstration of guarded computation, not a general arithmetic engine.

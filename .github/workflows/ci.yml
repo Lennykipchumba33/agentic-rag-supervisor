@@ -29,9 +29,13 @@ jobs:
         run: python demo.py
 
   langgraph-parity:
-    # Optional: proves the same supervisor runs inside a real LangGraph StateGraph.
+    # Proves the same supervisor runs inside a real LangGraph StateGraph.
+    # This is a blocking job: if the framework and the plain runner disagree, the
+    # README claim is false and the build should say so. It was `continue-on-error`
+    # while langgraph could not be installed in the environment the runner was
+    # written in; it has since been run locally against langgraph 0.3.34 and agrees
+    # on all five demo questions, so the escape hatch is gone.
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -43,3 +47,5 @@ jobs:
           pip install -r requirements.txt
       - name: Diff plain runner against LangGraph
         run: python demo_langgraph.py
+      - name: The same parity check, as assertions
+        run: python -m pytest -q test_langgraph_parity.py
