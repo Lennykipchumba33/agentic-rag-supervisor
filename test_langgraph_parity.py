@@ -16,10 +16,16 @@ import pytest
 from demo import QUESTIONS
 from pipeline import DOCUMENTS, build, default_generator
 
-langgraph_runner = pytest.importorskip(
-    "langgraph_runner", reason="langgraph is optional; see requirements.txt"
-)
+# `langgraph_runner` imports fine without langgraph and only fails when a graph is
+# built, so the skip has to be on the framework itself. Skipping on the module
+# instead made the dependency-free CI job fail rather than skip. The skip runs at
+# module import, before the imports below, which is why they come after a
+# statement, which ruff's import-sorting rule would otherwise flag.
+pytest.importorskip("langgraph", reason="langgraph is optional; see requirements.txt")
+
 from graph import Budget
+from langgraph_runner import build_langgraph
+from langgraph_runner import run as run_langgraph
 
 
 def _trace(state) -> list[str]:
@@ -29,7 +35,7 @@ def _trace(state) -> list[str]:
 def _both(question: str, budget: Budget | None = None):
     """Run one question through both runners and return their final states."""
     plain = build()(question)
-    graph = langgraph_runner.run(question, DOCUMENTS, default_generator, budget)
+    graph = run_langgraph(question, DOCUMENTS, default_generator, budget)
     return plain, graph
 
 
@@ -59,7 +65,7 @@ def test_an_exhausted_budget_gives_up_in_the_framework():
     # the graph gets, and the two must still agree.
     budget = Budget(max_steps=0, max_retrievals=0)
     plain = build({"give_up": lambda state: state})("what is the returns policy")
-    graph = langgraph_runner.run("what is the returns policy", DOCUMENTS, default_generator, budget)
+    graph = run_langgraph("what is the returns policy", DOCUMENTS, default_generator, budget)
     assert graph.route == "give_up"
     # Without the budget the same question is answered, so the assertion above is
     # about the budget rather than about the question being unanswerable.
@@ -75,10 +81,11 @@ def test_the_framework_does_not_get_its_own_routing_logic():
     """
     import inspect
 
+    import langgraph_runner
     from graph import Supervisor
 
     source = inspect.getsource(langgraph_runner)
     assert "Supervisor(" in source
     assert issubclass(Supervisor, object)
-    built = langgraph_runner.build_langgraph(DOCUMENTS, default_generator)
+    built = build_langgraph(DOCUMENTS, default_generator)
     assert hasattr(built, "invoke")
