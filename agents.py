@@ -10,6 +10,7 @@ import re
 from collections.abc import Callable
 
 from graph import State
+from guard import GuardLog, label_notes, screen_passages
 
 Documents = dict[str, str]
 
@@ -45,9 +46,13 @@ def _normalise(terms: set[str]) -> set[str]:
 class RetrievalAgent:
     """Pulls the passages worth reasoning over. Lexical on purpose, so it is inspectable."""
 
-    def __init__(self, documents: Documents, top_k: int = 3) -> None:
+    def __init__(self, documents: Documents, top_k: int = 3,
+                 log: GuardLog | None = None, screen: bool = True) -> None:
         self.documents = documents
         self.top_k = top_k
+        # Shared, so a poisoned document anywhere in the run is visible at the end.
+        self.log = log if log is not None else GuardLog()
+        self.screen = screen
 
     def __call__(self, state: State) -> State:
         query = _normalise(_terms(state.question))
@@ -57,9 +62,20 @@ class RetrievalAgent:
             if overlap:
                 scored.append((overlap, doc_id, text))
         scored.sort(key=lambda row: row[0], reverse=True)
-        state.passages = [f"{doc_id}: {text}" for _, doc_id, text in scored[: self.top_k]]
+        passages = [f"{doc_id}: {text}" for _, doc_id, text in scored[: self.top_k]]
+        if self.screen:
+            # A passage goes into the prompt, so it is a prompt channel. Refuse the
+            # ones that carry instructions instead of passing them to the generator.
+            kept = screen_passages(passages, self.log)
+            if len(kept) != len(passages):
+                state.notes.append(
+                    f"{len(passages) - len(kept)} passage(s) refused as injection attempts")
+            passages = kept
+        state.passages = passages
         if not scored:
             state.notes.append("retrieval found nothing above zero overlap")
+        elif not passages:
+            state.notes.append("retrieval returned only passages that failed the injection screen")
         return state
 
 
@@ -112,5 +128,7 @@ class AnswerAgent:
         self.generate = generate
 
     def __call__(self, state: State) -> State:
-        state.draft = self.generate(state.question, state.passages, state.notes)
+        # Notes are another agent's output, so they reach the generator labelled
+        # as untrusted data rather than mixed into the instructions.
+        state.draft = self.generate(state.question, state.passages, label_notes(state.notes))
         return state
